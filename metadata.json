@@ -1,0 +1,6 @@
+{
+  "name": "Mjournal",
+  "description": "A user-authenticated web application for multi-turn journaling, reflections, and brainstorming with Gemini AI, Cloud Firestore persistence, and weather-reactive location tagging.",
+  "requestFramePermissions": ["geolocation", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

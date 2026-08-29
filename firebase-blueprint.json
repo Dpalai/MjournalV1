@@ -1,0 +1,67 @@
+{
+  "entities": {
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "A user's journal reflection entry containing dialogues, thoughts, mood, weather, and location context.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "mode": { "type": "string" },
+        "messages": { "type": "array" },
+        "location": { "type": "object" },
+        "weather": { "type": "object" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "title", "mode", "messages", "createdAt", "updatedAt"]
+    },
+    "UserInteraction": {
+      "title": "UserInteraction",
+      "description": "Audit log record for an isolated Gemini interaction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "entryId": { "type": "string" },
+        "userPrompt": { "type": "string" },
+        "aiResponse": { "type": "string" },
+        "modelUsed": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "entryId", "userPrompt", "aiResponse", "createdAt"]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User preferences including theme preference (light/dark/system), location capture, and ambient audio settings.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "themePreference": { "type": "string", "enum": ["light", "dark", "system"] },
+        "locationCaptureEnabled": { "type": "boolean" },
+        "ambientSoundEnabled": { "type": "boolean" },
+        "ambientVolume": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      }
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserSettings",
+      "description": "User root document with profile and settings"
+    },
+    "/users/{userId}/entries/{entryId}": {
+      "schema": "JournalEntry",
+      "description": "Private owner-bound journal entries"
+    },
+    "/users/{userId}/interactions/{interactionId}": {
+      "schema": "UserInteraction",
+      "description": "Private owner-bound AI reflection logs"
+    },
+    "/users/{userId}/settings/{settingsId}": {
+      "schema": "UserSettings",
+      "description": "Private owner-bound user preferences"
+    }
+  }
+}
