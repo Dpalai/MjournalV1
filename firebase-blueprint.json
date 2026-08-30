@@ -44,6 +44,21 @@
         "ambientVolume": { "type": "number" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "UserStreak": {
+      "title": "UserStreak",
+      "description": "User consecutive-day journaling streak statistics and longest-ever record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "currentStreak": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "lastEntryDateKey": { "type": "string" },
+        "lastEntryTimestamp": { "type": "string" },
+        "celebratedMilestones": { "type": "array" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["currentStreak", "longestStreak", "updatedAt"]
     }
   },
   "firestore": {

@@ -19,6 +19,9 @@ export interface EntryWeather {
   weatherCode?: number;
   description: string;
   isDay?: boolean;
+  moonPhaseName?: string;
+  moonEmoji?: string;
+  moonIllumination?: number;
 }
 
 export interface JournalMessage {
@@ -64,3 +67,13 @@ export interface UserSettings {
   ambientSoundEnabled: boolean;
   ambientVolume: number;
 }
+
+export interface UserStreak {
+  currentStreak: number;
+  longestStreak: number;
+  lastEntryDateKey: string | null;
+  lastEntryTimestamp?: string;
+  celebratedMilestones: number[];
+  updatedAt: string;
+}
+

@@ -2,6 +2,7 @@ import { WeatherCondition } from '../types';
 
 let audioCtx: AudioContext | null = null;
 let currentCondition: WeatherCondition | null = null;
+let currentIsNight: boolean = false;
 let masterGain: GainNode | null = null;
 let activeNodes: { stop?: (when?: number) => void; disconnect: () => void }[] = [];
 let currentAudioElement: HTMLAudioElement | null = null;
@@ -20,6 +21,9 @@ const WEATHER_AUDIO_FILES: Partial<Record<WeatherCondition, string>> = {
   snow: '/Snow.mp3',
   clear: '/Sunny.mp3',
 };
+
+// Exact path & filename for user uploaded night ambience (supporting case variations)
+const NIGHT_AUDIO_FILES = ['/Night.mp3', '/NIght.mp3', '/night.mp3'];
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -113,24 +117,42 @@ async function loadAudioBuffer(ctx: AudioContext, url: string): Promise<AudioBuf
 async function playAudioFileWithLoop(
   ctx: AudioContext, 
   destination: AudioNode, 
-  url: string, 
+  urlOrUrls: string | string[], 
   fallbackSynth: () => void,
   conditionKey: WeatherCondition,
-  playId: number
+  playId: number,
+  gainMultiplier: number = 1.0
 ) {
-  try {
-    const buffer = await loadAudioBuffer(ctx, url);
-    // If condition changed, stopped, or superseded during async fetch, discard immediately
-    if (playId !== activePlayId || currentCondition !== conditionKey) return;
+  const urls = Array.isArray(urlOrUrls) ? urlOrUrls : [urlOrUrls];
+  let loadedBuffer: AudioBuffer | null = null;
+  let successfulUrl: string = urls[0];
 
-    if (buffer) {
+  for (const candidateUrl of urls) {
+    try {
+      const buffer = await loadAudioBuffer(ctx, candidateUrl);
+      if (buffer) {
+        loadedBuffer = buffer;
+        successfulUrl = candidateUrl;
+        break;
+      }
+    } catch {
+      // Continue to next candidate
+    }
+  }
+
+  // If condition changed, stopped, or superseded during async fetch, discard immediately
+  if (playId !== activePlayId || currentCondition !== conditionKey) return;
+
+  try {
+    if (loadedBuffer) {
       const source = ctx.createBufferSource();
-      source.buffer = buffer;
+      source.buffer = loadedBuffer;
       source.loop = true; // Sample-accurate zero-gap loop
 
       const gain = ctx.createGain();
+      const targetGain = Math.max(0.001, gainMultiplier);
       gain.gain.setValueAtTime(0.01, ctx.currentTime);
-      gain.gain.linearRampToValueAtTime(1.0, ctx.currentTime + 0.1);
+      gain.gain.linearRampToValueAtTime(targetGain, ctx.currentTime + 0.1);
 
       source.connect(gain);
       gain.connect(destination);
@@ -139,10 +161,10 @@ async function playAudioFileWithLoop(
       activeNodes.push(source, gain);
     } else {
       // Fallback to HTMLAudioElement or synthesis
-      playAudioElementFallback(destination, url, fallbackSynth, conditionKey, playId);
+      playAudioElementFallback(destination, successfulUrl, fallbackSynth, conditionKey, playId, gainMultiplier);
     }
   } catch (err) {
-    console.warn(`[AmbientAudio] AudioBuffer playback failed for ${url}, using fallback:`, err);
+    console.warn(`[AmbientAudio] AudioBuffer playback failed for ${successfulUrl}, using fallback:`, err);
     if (playId === activePlayId && currentCondition === conditionKey) {
       fallbackSynth();
     }
@@ -157,7 +179,8 @@ function playAudioElementFallback(
   url: string, 
   fallbackSynth: () => void,
   conditionKey: WeatherCondition,
-  playId: number
+  playId: number,
+  gainMultiplier: number = 1.0
 ) {
   if (playId !== activePlayId || currentCondition !== conditionKey) return;
 
@@ -166,7 +189,7 @@ function playAudioElementFallback(
     audio.src = url;
     audio.loop = true;
     audio.crossOrigin = 'anonymous';
-    audio.volume = isMuted ? 0 : userVolume;
+    audio.volume = (isMuted ? 0 : userVolume) * gainMultiplier;
 
     const playPromise = audio.play();
     if (playPromise !== undefined) {
@@ -373,8 +396,76 @@ function createThunderstormAtmosphere(ctx: AudioContext, destination: AudioNode)
   activeNodes.push(rumbleNoise, rumbleFilter, rumbleLfo, rumbleLfoGain, rumbleGain);
 }
 
+/**
+ * Procedural Night Ambient (Gentle crickets + quiet nocturnal breeze)
+ */
+function createNightAtmosphere(ctx: AudioContext, destination: AudioNode, isSubLayer: boolean = false) {
+  // 1. Soft nocturnal breeze (gentle lowpass pink air hush)
+  const bufferSize = 2 * ctx.sampleRate;
+  const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const output = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    output[i] = (Math.random() * 2 - 1) * 0.02;
+  }
+
+  const breeze = ctx.createBufferSource();
+  breeze.buffer = noiseBuffer;
+  breeze.loop = true;
+
+  const breezeFilter = ctx.createBiquadFilter();
+  breezeFilter.type = 'lowpass';
+  breezeFilter.frequency.setValueAtTime(200, ctx.currentTime);
+
+  const breezeGain = ctx.createGain();
+  breezeGain.gain.setValueAtTime(isSubLayer ? 0.12 : 0.28, ctx.currentTime);
+
+  breeze.connect(breezeFilter);
+  breezeFilter.connect(breezeGain);
+  breezeGain.connect(destination);
+  breeze.start(0);
+  activeNodes.push(breeze, breezeFilter, breezeGain);
+
+  // 2. Realistic subtle crickets synthesizer
+  // Dual resonant sine oscillators (~4500Hz & ~4850Hz) with gentle pulsing rhythm
+  const osc1 = ctx.createOscillator();
+  osc1.type = 'sine';
+  osc1.frequency.setValueAtTime(4550, ctx.currentTime);
+
+  const osc2 = ctx.createOscillator();
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(4880, ctx.currentTime);
+
+  const chirpGain = ctx.createGain();
+  chirpGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+
+  // Periodic subtle pulse modulator for rhythmic cricket chirping
+  const pulseOsc = ctx.createOscillator();
+  pulseOsc.type = 'sawtooth';
+  pulseOsc.frequency.setValueAtTime(0.85, ctx.currentTime); // ~0.85 Hz rhythmic cadence
+
+  const pulseFilter = ctx.createBiquadFilter();
+  pulseFilter.type = 'lowpass';
+  pulseFilter.frequency.setValueAtTime(10, ctx.currentTime);
+
+  const pulseGain = ctx.createGain();
+  pulseGain.gain.setValueAtTime(isSubLayer ? 0.018 : 0.045, ctx.currentTime);
+
+  pulseOsc.connect(pulseFilter);
+  pulseFilter.connect(pulseGain);
+  pulseGain.connect(chirpGain.gain);
+
+  osc1.connect(chirpGain);
+  osc2.connect(chirpGain);
+  chirpGain.connect(destination);
+
+  osc1.start(0);
+  osc2.start(0);
+  pulseOsc.start(0);
+  activeNodes.push(osc1, osc2, chirpGain, pulseOsc, pulseFilter, pulseGain);
+}
+
 export const AmbientSound = {
-  play(condition: WeatherCondition, volume: number = 0.55, muted: boolean = true) {
+  play(condition: WeatherCondition, volume: number = 0.55, muted: boolean = true, isNight: boolean = false) {
     userVolume = volume;
     isMuted = muted;
 
@@ -393,16 +484,44 @@ export const AmbientSound = {
       if (currentAudioElement) currentAudioElement.volume = userVolume;
     }
 
-    if (currentCondition === condition && (activeNodes.length > 0 || currentAudioElement)) {
+    if (currentCondition === condition && currentIsNight === isNight && (activeNodes.length > 0 || currentAudioElement)) {
       return;
     }
 
     clearCurrentSound();
     currentCondition = condition;
+    currentIsNight = isNight;
     const playId = ++activePlayId;
 
     // Ensure master gain is definitely set for incoming sound nodes
     masterGain.gain.setValueAtTime(isMuted ? 0 : userVolume, ctx.currentTime);
+
+    // If it's night time and clear/default weather, play Night.mp3 (or procedural crickets fallback)
+    if (isNight && (condition === 'clear' || condition === 'default')) {
+      playAudioFileWithLoop(
+        ctx,
+        masterGain,
+        NIGHT_AUDIO_FILES,
+        () => createNightAtmosphere(ctx, masterGain!, false),
+        condition,
+        playId,
+        1.0
+      );
+      return;
+    }
+
+    // If it's night time with active weather (rain/storm/snow/clouds), play Night.mp3 as subtle underlay + weather audio
+    if (isNight) {
+      playAudioFileWithLoop(
+        ctx,
+        masterGain,
+        NIGHT_AUDIO_FILES,
+        () => createNightAtmosphere(ctx, masterGain!, true),
+        condition,
+        playId,
+        0.35
+      );
+    }
 
     switch (condition) {
       case 'rain':

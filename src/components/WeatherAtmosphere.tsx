@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from 'react';
-import { Volume2, VolumeX, MapPin, Sparkles, CloudRain, Sun, Cloud, Snowflake, CloudFog, Zap } from 'lucide-react';
+import React, { useEffect, useRef, useMemo } from 'react';
+import { Volume2, VolumeX, MapPin, Sparkles, CloudRain, Sun, Cloud, Snowflake, CloudFog, Zap, Moon } from 'lucide-react';
 import { EntryLocation, EntryWeather, WeatherCondition } from '../types';
 import { AmbientSound } from '../services/ambientAudioService';
 import { formatDisplayPlaceName } from '../services/locationService';
+import { calculateMoonPhase, isNightTime, MoonPhaseInfo } from '../services/moonPhaseService';
 import { useTheme } from '../context/ThemeContext';
 
 interface WeatherAtmosphereProps {
@@ -62,33 +63,49 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === 'light';
 
-  // 1. Handle condition-based ambient soundscape loading
+  // 1. Determine astronomical day/night status and moon phase
+  const isNight = useMemo(() => {
+    return isNightTime(
+      weather?.isDay,
+      location?.latitude,
+      location?.longitude,
+      new Date()
+    );
+  }, [weather?.isDay, location?.latitude, location?.longitude]);
+
+  const moonInfo: MoonPhaseInfo = useMemo(() => {
+    return calculateMoonPhase(new Date());
+  }, []);
+
+  // 2. Handle condition-based & night-reactive ambient soundscape loading
   useEffect(() => {
     try {
-      AmbientSound.play(condition, soundVolume, isSoundMuted);
+      AmbientSound.play(condition, soundVolume, isSoundMuted, isNight);
     } catch (err) {
       console.warn('[WeatherAtmosphere] Audio initialization warning:', err);
     }
-  }, [condition]);
+  }, [condition, isNight]);
 
-  // 2. Dynamically sync volume changes without restarting audio playback
+  // 3. Dynamically sync volume changes without restarting audio playback
   useEffect(() => {
     AmbientSound.setVolume(soundVolume);
   }, [soundVolume]);
 
-  // 3. Dynamically sync mute toggle without restarting audio playback
+  // 4. Dynamically sync mute toggle without restarting audio playback
   useEffect(() => {
     AmbientSound.setMuted(isSoundMuted);
   }, [isSoundMuted]);
 
-  // 4. Teardown audio only when the component truly unmounts (e.g., user logs out)
+  // 5. Teardown audio only when the component truly unmounts
   useEffect(() => {
     return () => {
       AmbientSound.stop();
     };
   }, []);
 
-  // Full-canvas animated weather atmosphere engine
+  // =========================================================================
+  // Canvas Animated Atmospheric & Celestial Engine (Day + Night Layering)
+  // =========================================================================
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -108,7 +125,27 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
     updateDimensions();
     window.addEventListener('resize', updateDimensions);
 
-    // --- Particle and Entity Structures ---
+    // --- Particle & Celestial Structures ---
+    interface Star {
+      x: number;
+      y: number;
+      radius: number;
+      alpha: number;
+      speed: number;
+      phase: number;
+      color: string;
+    }
+
+    interface ShootingStar {
+      x: number;
+      y: number;
+      length: number;
+      speed: number;
+      angle: number;
+      alpha: number;
+      active: boolean;
+    }
+
     interface RainDrop {
       x: number;
       y: number;
@@ -173,7 +210,11 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       flashAlpha: number;
     }
 
-    // Initialize systems
+    // --- Initialize Entity Pools ---
+    const stars: Star[] = [];
+    let shootingStar: ShootingStar | null = null;
+    let nextShootingStarTime = Date.now() + 5000 + Math.random() * 8000;
+
     const raindrops: RainDrop[] = [];
     const splashes: Splash[] = [];
     const clouds: CloudPuff[] = [];
@@ -182,9 +223,22 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
     const defaultMotes: DefaultMote[] = [];
     let activeLightning: LightningStrike | null = null;
     let nextLightningTime = Date.now() + 3000 + Math.random() * 4000;
-    let rayAngle = 0;
 
-    // 1. Populate Rain (110 high-visibility drops)
+    // 1. Populate Twinkling Star Field (140 celestial points)
+    const starColors = ['255, 255, 255', '224, 242, 254', '254, 240, 138', '238, 242, 255', '216, 180, 254'];
+    for (let i = 0; i < 140; i++) {
+      stars.push({
+        x: Math.random() * (width || 1200),
+        y: Math.random() * ((height || 800) * 0.85),
+        radius: 0.6 + Math.random() * 1.6,
+        alpha: 0.35 + Math.random() * 0.55,
+        speed: 0.02 + Math.random() * 0.035,
+        phase: Math.random() * Math.PI * 2,
+        color: starColors[i % starColors.length],
+      });
+    }
+
+    // 2. Populate Rain (110 high-visibility drops)
     for (let i = 0; i < 110; i++) {
       raindrops.push({
         x: Math.random() * (width || 1200),
@@ -197,19 +251,19 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       });
     }
 
-    // 2. Populate Clouds (10 soft drifting billowing layers)
-    for (let i = 0; i < 10; i++) {
+    // 3. Populate Clouds (12 soft drifting billowing layers)
+    for (let i = 0; i < 12; i++) {
       clouds.push({
         x: Math.random() * ((width || 1200) + 400) - 200,
         y: Math.random() * ((height || 800) * 0.65),
-        radiusX: 200 + Math.random() * 260,
-        radiusY: 90 + Math.random() * 140,
-        speed: 0.2 + Math.random() * 0.3,
+        radiusX: 220 + Math.random() * 280,
+        radiusY: 95 + Math.random() * 150,
+        speed: 0.18 + Math.random() * 0.28,
         alpha: 0.12 + Math.random() * 0.16,
       });
     }
 
-    // 3. Populate Sun Motes (45 golden floating motes)
+    // 4. Populate Sun Motes (45 golden floating motes for daytime clear)
     for (let i = 0; i < 45; i++) {
       sunMotes.push({
         x: Math.random() * (width || 1200),
@@ -222,7 +276,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       });
     }
 
-    // 4. Populate Snowflakes (95 crisp swaying flakes)
+    // 5. Populate Snowflakes (95 crisp swaying flakes)
     for (let i = 0; i < 95; i++) {
       snowflakes.push({
         x: Math.random() * (width || 1200),
@@ -235,7 +289,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       });
     }
 
-    // 5. Populate Default / Ambient Motes (35 serene glowing motes)
+    // 6. Populate Default Motes (35 serene glowing motes)
     for (let i = 0; i < 35; i++) {
       defaultMotes.push({
         x: Math.random() * (width || 1200),
@@ -245,7 +299,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
         size: 1.2 + Math.random() * 2.6,
         alpha: 0.15 + Math.random() * 0.35,
         pulse: Math.random() * Math.PI * 2,
-        color: isLight 
+        color: isNight
+          ? (i % 2 === 0 ? '167, 139, 250' : '192, 132, 252') // Soft purple/indigo
+          : isLight 
           ? (i % 2 === 0 ? '180, 83, 9' : '217, 119, 6') 
           : (i % 2 === 0 ? '245, 158, 11' : '217, 119, 6'),
       });
@@ -262,7 +318,6 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
         const nextY = curY + Math.random() * 35 + 15;
         branches.push({ x1: curX, y1: curY, x2: nextX, y2: nextY });
 
-        // Branching fork
         if (Math.random() > 0.6) {
           const forkX = nextX + (Math.random() * 70 - 35);
           const forkY = nextY + Math.random() * 30 + 10;
@@ -280,6 +335,199 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       };
     };
 
+    /**
+     * Draw realistic celestial Moon with mathematically accurate phase shading & atmospheric aura
+     */
+    const drawMoon = (moonX: number, moonY: number, radius: number) => {
+      // 1. Soft atmospheric lunar glow aura
+      const auraGrad = ctx.createRadialGradient(
+        moonX, moonY, radius * 0.6,
+        moonX, moonY, radius * 3.8
+      );
+      auraGrad.addColorStop(0, 'rgba(216, 226, 255, 0.35)');
+      auraGrad.addColorStop(0.35, 'rgba(165, 180, 252, 0.15)');
+      auraGrad.addColorStop(0.7, 'rgba(129, 140, 248, 0.05)');
+      auraGrad.addColorStop(1, 'rgba(99, 102, 241, 0)');
+
+      ctx.fillStyle = auraGrad;
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, radius * 3.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 2. Earthshine dark side disc
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(moonX, moonY, radius, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fill();
+
+      // Subtle earthshine rim
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // 3. Lit portion based on astronomical moon phase
+      const phase = moonInfo.phase; // 0.0 to 1.0
+      const isWaxing = moonInfo.isWaxing;
+
+      // Full Moon rendering
+      if (phase >= 0.47 && phase <= 0.53) {
+        const fullGrad = ctx.createRadialGradient(
+          moonX - radius * 0.3, moonY - radius * 0.3, radius * 0.1,
+          moonX, moonY, radius
+        );
+        fullGrad.addColorStop(0, '#ffffff');
+        fullGrad.addColorStop(0.5, '#f1f5f9');
+        fullGrad.addColorStop(0.85, '#e2e8f0');
+        fullGrad.addColorStop(1, '#cbd5e1');
+
+        ctx.fillStyle = fullGrad;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, radius, 0, Math.PI * 2);
+        ctx.shadowColor = '#e0e7ff';
+        ctx.shadowBlur = 16;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Subtle crater mare details
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.22)';
+        ctx.beginPath();
+        ctx.arc(moonX - radius * 0.25, moonY - radius * 0.15, radius * 0.28, 0, Math.PI * 2);
+        ctx.arc(moonX + radius * 0.2, moonY + radius * 0.25, radius * 0.22, 0, Math.PI * 2);
+        ctx.arc(moonX + radius * 0.1, moonY - radius * 0.35, radius * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+      } 
+      // New Moon rendering (faint ethereal outline)
+      else if (phase < 0.03 || phase > 0.97) {
+        ctx.strokeStyle = 'rgba(199, 210, 254, 0.4)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, radius, 0, Math.PI * 2);
+        ctx.stroke();
+      } 
+      // Intermediate Crescent / Quarter / Gibbous phases
+      else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(moonX, moonY, radius, 0, Math.PI * 2);
+        ctx.clip(); // Clip to the moon circular disc
+
+        const litGrad = ctx.createRadialGradient(
+          isWaxing ? moonX + radius * 0.3 : moonX - radius * 0.3, 
+          moonY - radius * 0.2, 
+          radius * 0.1,
+          moonX, 
+          moonY, 
+          radius
+        );
+        litGrad.addColorStop(0, '#ffffff');
+        litGrad.addColorStop(0.6, '#f1f5f9');
+        litGrad.addColorStop(1, '#e2e8f0');
+
+        ctx.fillStyle = litGrad;
+        ctx.shadowColor = '#e0e7ff';
+        ctx.shadowBlur = 12;
+
+        // Phase angle calculation for terminator curve
+        const angle = phase * 2 * Math.PI;
+        const terminatorFactor = -Math.cos(angle); // -1 (new) to 1 (full)
+
+        ctx.beginPath();
+        if (isWaxing) {
+          // Waxing: Lit on the right side
+          ctx.arc(moonX, moonY, radius, -Math.PI / 2, Math.PI / 2, false);
+          ctx.ellipse(moonX, moonY, Math.abs(terminatorFactor) * radius, radius, 0, Math.PI / 2, -Math.PI / 2, terminatorFactor < 0);
+        } else {
+          // Waning: Lit on the left side
+          ctx.arc(moonX, moonY, radius, Math.PI / 2, -Math.PI / 2, false);
+          ctx.ellipse(moonX, moonY, Math.abs(terminatorFactor) * radius, radius, 0, -Math.PI / 2, Math.PI / 2, terminatorFactor < 0);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.restore();
+      }
+
+      ctx.restore();
+    };
+
+    /**
+     * Draw twinkling starfield & occasional celestial shooting star
+     */
+    const renderStarField = () => {
+      const now = Date.now();
+
+      // Render twinkling stars
+      for (let i = 0; i < stars.length; i++) {
+        const star = stars[i];
+        star.phase += star.speed;
+        const currentAlpha = star.alpha * (0.35 + 0.65 * Math.sin(star.phase));
+
+        ctx.beginPath();
+        ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${star.color}, ${Math.max(0, currentAlpha)})`;
+
+        if (star.radius > 1.4 && currentAlpha > 0.65) {
+          ctx.shadowColor = `rgba(${star.color}, 0.8)`;
+          ctx.shadowBlur = 6;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Subtle 4-point twinkle sparkle on brightest stars
+          ctx.beginPath();
+          ctx.moveTo(star.x - star.radius * 2.2, star.y);
+          ctx.lineTo(star.x + star.radius * 2.2, star.y);
+          ctx.moveTo(star.x, star.y - star.radius * 2.2);
+          ctx.lineTo(star.x, star.y + star.radius * 2.2);
+          ctx.strokeStyle = `rgba(${star.color}, ${currentAlpha * 0.45})`;
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        } else {
+          ctx.fill();
+        }
+      }
+
+      // Spawning and updating shooting stars
+      if (!shootingStar && now > nextShootingStarTime) {
+        shootingStar = {
+          x: Math.random() * (width * 0.7),
+          y: Math.random() * (height * 0.35),
+          length: 70 + Math.random() * 80,
+          speed: 12 + Math.random() * 8,
+          angle: (Math.PI / 4) + (Math.random() * 0.2 - 0.1),
+          alpha: 1.0,
+          active: true,
+        };
+        nextShootingStarTime = now + 9000 + Math.random() * 12000;
+      }
+
+      if (shootingStar && shootingStar.active) {
+        const tailX = shootingStar.x - Math.cos(shootingStar.angle) * shootingStar.length;
+        const tailY = shootingStar.y - Math.sin(shootingStar.angle) * shootingStar.length;
+
+        const starGrad = ctx.createLinearGradient(tailX, tailY, shootingStar.x, shootingStar.y);
+        starGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        starGrad.addColorStop(0.7, `rgba(224, 231, 255, ${shootingStar.alpha * 0.6})`);
+        starGrad.addColorStop(1, `rgba(255, 255, 255, ${shootingStar.alpha})`);
+
+        ctx.beginPath();
+        ctx.moveTo(tailX, tailY);
+        ctx.lineTo(shootingStar.x, shootingStar.y);
+        ctx.strokeStyle = starGrad;
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        shootingStar.x += Math.cos(shootingStar.angle) * shootingStar.speed;
+        shootingStar.y += Math.sin(shootingStar.angle) * shootingStar.speed;
+        shootingStar.alpha -= 0.025;
+
+        if (shootingStar.alpha <= 0 || shootingStar.x > width || shootingStar.y > height) {
+          shootingStar = null;
+        }
+      }
+    };
+
     // ==============================================
     // MAIN CANVAS RENDER ANIMATION LOOP
     // ==============================================
@@ -287,17 +535,35 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       try {
         ctx.clearRect(0, 0, width, height);
 
-        // ==========================================
-        // 1. RAIN SCENE
-        // ==========================================
+        // =========================================================
+        // BASE NIGHT LAYER (Twinkling Stars + Moon Phase)
+        // =========================================================
+        if (isNight) {
+          // Render twinkling star field on clear, snow, or default nights (and subtler in clouds/rain)
+          renderStarField();
+
+          // Render Moon for clear, snowy, partly cloudy, and default nights
+          if (condition === 'clear' || condition === 'default' || condition === 'snow' || condition === 'clouds') {
+            const moonX = width * 0.82;
+            const moonY = Math.max(70, height * 0.16);
+            const moonRadius = width < 768 ? 24 : 32;
+            drawMoon(moonX, moonY, moonRadius);
+          }
+        }
+
+        // =========================================================
+        // LAYERED WEATHER CONDITIONS ON TOP
+        // =========================================================
+
+        // ------------------------------------------
+        // 1. RAIN SCENE (Day or Night Rain)
+        // ------------------------------------------
         if (condition === 'rain') {
-          // Render rain drops
           for (let i = 0; i < raindrops.length; i++) {
             const drop = raindrops[i];
             drop.x += drop.vx;
             drop.y += drop.vy;
 
-            // When hitting bottom or ground area, spawn subtle ripples
             if (drop.y > height - 30) {
               if (Math.random() > 0.7) {
                 splashes.push({
@@ -305,7 +571,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
                   y: height - Math.random() * 20,
                   radius: 1,
                   maxRadius: 4 + Math.random() * 6,
-                  alpha: isLight ? 0.35 : 0.45,
+                  alpha: isNight ? 0.35 : (isLight ? 0.35 : 0.45),
                 });
               }
               drop.y = -drop.length - 10;
@@ -315,9 +581,13 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
             ctx.beginPath();
             ctx.moveTo(drop.x, drop.y);
             ctx.lineTo(drop.x + drop.vx * 2, drop.y + drop.length);
-            ctx.strokeStyle = isLight 
+            
+            ctx.strokeStyle = isNight
+              ? `rgba(165, 180, 252, ${drop.alpha * 0.85})` // Shimmering night rain
+              : isLight 
               ? `rgba(28, 78, 138, ${drop.alpha * 0.75})` 
               : `rgba(186, 230, 253, ${drop.alpha})`;
+            
             ctx.lineWidth = drop.thickness;
             ctx.lineCap = 'round';
             ctx.stroke();
@@ -336,7 +606,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
 
             ctx.beginPath();
             ctx.ellipse(s.x, s.y, s.radius * 2, s.radius * 0.7, 0, 0, Math.PI * 2);
-            ctx.strokeStyle = isLight 
+            ctx.strokeStyle = isNight
+              ? `rgba(129, 140, 248, ${s.alpha * 0.7})`
+              : isLight 
               ? `rgba(37, 99, 235, ${s.alpha * 0.6})` 
               : `rgba(147, 197, 253, ${s.alpha})`;
             ctx.lineWidth = 1;
@@ -344,9 +616,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           }
         }
 
-        // ==========================================
+        // ------------------------------------------
         // 2. CLOUDY / OVERCAST / FOG SCENE
-        // ==========================================
+        // ------------------------------------------
         else if (condition === 'clouds' || condition === 'fog') {
           for (let i = 0; i < clouds.length; i++) {
             const c = clouds[i];
@@ -360,12 +632,18 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
               c.x, c.y, c.radiusX * 0.1,
               c.x, c.y, c.radiusX
             );
-            const cloudColor = isLight 
+
+            // Dark tinted drifting clouds for night sky
+            const cloudColor = isNight
+              ? (condition === 'fog' ? '30, 41, 59' : '15, 23, 42')
+              : isLight 
               ? (condition === 'fog' ? '148, 163, 184' : '160, 174, 192')
               : (condition === 'fog' ? '148, 163, 184' : '100, 116, 139');
 
-            cloudGrad.addColorStop(0, `rgba(${cloudColor}, ${c.alpha * (isLight ? 1.4 : 1)})`);
-            cloudGrad.addColorStop(0.6, `rgba(${cloudColor}, ${c.alpha * 0.5})`);
+            const cloudAlphaMultiplier = isNight ? 1.5 : (isLight ? 1.4 : 1.0);
+
+            cloudGrad.addColorStop(0, `rgba(${cloudColor}, ${c.alpha * cloudAlphaMultiplier})`);
+            cloudGrad.addColorStop(0.6, `rgba(${cloudColor}, ${c.alpha * 0.6})`);
             cloudGrad.addColorStop(1, `rgba(${cloudColor}, 0)`);
 
             ctx.fillStyle = cloudGrad;
@@ -375,12 +653,10 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           }
         }
 
-        // ==========================================
-        // 3. SUNNY / CLEAR SCENE
-        // ==========================================
-        else if (condition === 'clear') {
-          rayAngle += 0.0015;
-
+        // ------------------------------------------
+        // 3. SUNNY / CLEAR DAY SCENE
+        // ------------------------------------------
+        else if (condition === 'clear' && !isNight) {
           // Ambient warm sunlight rays from top right
           const sunCenterX = width * 0.85;
           const sunCenterY = -50;
@@ -402,7 +678,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           ctx.fillStyle = rayGrad;
           ctx.fillRect(0, 0, width, height);
 
-          // Render floating sunlit golden particles
+          // Floating sunlit golden particles
           for (let i = 0; i < sunMotes.length; i++) {
             const m = sunMotes[i];
             m.x += m.vx;
@@ -429,9 +705,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           }
         }
 
-        // ==========================================
-        // 4. SNOW SCENE
-        // ==========================================
+        // ------------------------------------------
+        // 4. SNOW SCENE (Day or Night Snow)
+        // ------------------------------------------
         else if (condition === 'snow') {
           for (let i = 0; i < snowflakes.length; i++) {
             const flake = snowflakes[i];
@@ -447,8 +723,13 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
             ctx.beginPath();
             ctx.arc(flake.x, flake.y, flake.radius, 0, Math.PI * 2);
             
-            if (isLight) {
-              // Soft frosty halo + crisp core for great visibility on light background
+            if (isNight) {
+              // Luminous crystalline night snow
+              ctx.fillStyle = `rgba(240, 246, 255, ${flake.alpha * 0.95})`;
+              ctx.shadowColor = '#818cf8';
+              ctx.shadowBlur = 8;
+              ctx.fill();
+            } else if (isLight) {
               ctx.fillStyle = `rgba(71, 85, 105, ${flake.alpha * 0.35})`;
               ctx.shadowColor = '#64748b';
               ctx.shadowBlur = 3;
@@ -468,9 +749,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           }
         }
 
-        // ==========================================
-        // 5. THUNDERSTORM SCENE
-        // ==========================================
+        // ------------------------------------------
+        // 5. THUNDERSTORM SCENE (Day or Night Storm)
+        // ------------------------------------------
         else if (condition === 'storm') {
           // Heavy rain streaks
           for (let i = 0; i < raindrops.length; i++) {
@@ -486,7 +767,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
             ctx.beginPath();
             ctx.moveTo(drop.x, drop.y);
             ctx.lineTo(drop.x + drop.vx * 3, drop.y + drop.length);
-            ctx.strokeStyle = isLight 
+            ctx.strokeStyle = isNight
+              ? `rgba(199, 210, 254, ${drop.alpha * 0.9})`
+              : isLight 
               ? `rgba(30, 41, 59, ${drop.alpha * 0.85})` 
               : `rgba(199, 210, 254, ${drop.alpha})`;
             ctx.lineWidth = drop.thickness * 1.2;
@@ -503,7 +786,9 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
 
           if (activeLightning) {
             // Sky flash wash
-            ctx.fillStyle = isLight 
+            ctx.fillStyle = isNight
+              ? `rgba(129, 140, 248, ${activeLightning.flashAlpha * 0.4})`
+              : isLight 
               ? `rgba(165, 180, 252, ${activeLightning.flashAlpha * 0.45})` 
               : `rgba(255, 255, 255, ${activeLightning.flashAlpha * 0.35})`;
             ctx.fillRect(0, 0, width, height);
@@ -515,12 +800,10 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
               ctx.moveTo(seg.x1, seg.y1);
               ctx.lineTo(seg.x2, seg.y2);
             }
-            ctx.strokeStyle = isLight 
-              ? `rgba(67, 56, 202, ${activeLightning.alpha})` 
-              : `rgba(255, 255, 255, ${activeLightning.alpha})`;
+            ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 2.5;
-            ctx.shadowColor = isLight ? '#4f46e5' : '#818cf8';
-            ctx.shadowBlur = 12;
+            ctx.shadowColor = isNight ? '#818cf8' : (isLight ? '#4f46e5' : '#818cf8');
+            ctx.shadowBlur = 14;
             ctx.stroke();
             ctx.shadowBlur = 0;
 
@@ -531,10 +814,10 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           }
         }
 
-        // ==========================================
+        // ------------------------------------------
         // 6. DEFAULT / SERENE AMBIENT THEME
-        // ==========================================
-        else {
+        // ------------------------------------------
+        else if (condition === 'default' && !isNight) {
           for (let i = 0; i < defaultMotes.length; i++) {
             const m = defaultMotes[i];
             m.x += m.vx;
@@ -576,10 +859,32 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
     };
-  }, [condition, isLight]);
+  }, [condition, isLight, isNight, moonInfo]);
 
-  // Full-app background gradient mapping based on real weather & theme
+  // =========================================================================
+  // Theme Background Gradient Palettes (Deep Blues/Purples for Night)
+  // =========================================================================
   const getThemeBackgroundStyles = () => {
+    // 1. NIGHT PALETTES: Deep blues/purples as the celestial foundation
+    if (isNight) {
+      switch (condition) {
+        case 'rain':
+          return 'bg-gradient-to-b from-[#030712] via-[#071129] to-[#0c1b3d]';
+        case 'storm':
+          return 'bg-gradient-to-b from-[#05030e] via-[#0c0824] to-[#1a1038]';
+        case 'snow':
+          return 'bg-gradient-to-b from-[#040817] via-[#081530] to-[#102244]';
+        case 'clear':
+          return 'bg-gradient-to-b from-[#020617] via-[#09102f] to-[#1e1b4b]';
+        case 'fog':
+        case 'clouds':
+          return 'bg-gradient-to-b from-[#050914] via-[#0c1527] to-[#152035]';
+        default:
+          return 'bg-gradient-to-b from-[#030714] via-[#09102b] to-[#1e1b4b]';
+      }
+    }
+
+    // 2. DAYTIME LIGHT THEME PALETTES
     if (isLight) {
       switch (condition) {
         case 'rain':
@@ -598,6 +903,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
       }
     }
 
+    // 3. DAYTIME DARK THEME PALETTES
     switch (condition) {
       case 'rain':
         return 'bg-gradient-to-b from-[#080f19] via-[#050a12] to-[#03060a]';
@@ -616,6 +922,14 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
   };
 
   const getWeatherIcon = () => {
+    if (isNight) {
+      if (condition === 'rain') return <CloudRain className="w-3.5 h-3.5 text-indigo-400" />;
+      if (condition === 'storm') return <Zap className="w-3.5 h-3.5 text-purple-400" />;
+      if (condition === 'snow') return <Snowflake className="w-3.5 h-3.5 text-blue-300" />;
+      if (condition === 'clouds' || condition === 'fog') return <Cloud className="w-3.5 h-3.5 text-slate-400" />;
+      return <Moon className="w-3.5 h-3.5 text-indigo-300" />;
+    }
+
     switch (condition) {
       case 'rain':
         return <CloudRain className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />;
@@ -638,7 +952,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
 
   return (
     <>
-      {/* Full-App Background Atmospheric Layer */}
+      {/* Full-App Atmospheric Background Layer */}
       <div 
         id="weather-atmosphere-container"
         className={`fixed inset-0 pointer-events-none transition-colors duration-1000 z-0 overflow-hidden ${getThemeBackgroundStyles()}`}
@@ -648,10 +962,19 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
           id="weather-atmosphere-canvas"
           className="absolute inset-0 w-full h-full pointer-events-none block"
         />
-        {/* Atmospheric Ambient Light Orb */}
+
+        {/* Ambient Light Glow Orb */}
         <div 
-          className={`absolute top-0 right-1/4 w-[36rem] h-[36rem] rounded-full blur-3xl pointer-events-none transition-all duration-1000 ${
-            isLight
+          className={`absolute top-0 right-1/4 w-[38rem] h-[38rem] rounded-full blur-3xl pointer-events-none transition-all duration-1000 ${
+            isNight
+              ? condition === 'rain'
+                ? 'bg-indigo-600/30 opacity-40'
+                : condition === 'storm'
+                ? 'bg-purple-600/35 opacity-40'
+                : condition === 'snow'
+                ? 'bg-blue-600/30 opacity-35'
+                : 'bg-indigo-500/25 opacity-35'
+              : isLight
               ? condition === 'rain'
                 ? 'bg-sky-400/20'
                 : condition === 'storm'
@@ -660,9 +983,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
                 ? 'bg-blue-300/25'
                 : condition === 'clear'
                 ? 'bg-amber-300/30'
-                : condition === 'clouds' || condition === 'fog'
-                ? 'bg-slate-300/25'
-                : 'bg-amber-200/25'
+                : 'bg-slate-300/25'
               : condition === 'rain'
               ? 'bg-sky-600/40 opacity-30'
               : condition === 'storm'
@@ -671,23 +992,35 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
               ? 'bg-blue-400/40 opacity-30'
               : condition === 'clear'
               ? 'bg-amber-500/35 opacity-30'
-              : condition === 'clouds' || condition === 'fog'
-              ? 'bg-slate-600/30 opacity-30'
-              : 'bg-amber-600/20 opacity-30'
+              : 'bg-slate-600/30 opacity-30'
           }`}
         />
       </div>
 
       {/* Floating Status & Audio Controls Bar */}
       <div className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
-        {/* Weather & Place Name Badge */}
+        {/* Weather, Moon Phase & Place Name Badge */}
         {location || weather ? (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#0a0a0a]/90 border border-neutral-200 dark:border-[#222222] shadow-md dark:shadow-[0_4px_20px_rgba(0,0,0,0.6)] backdrop-blur-md text-xs text-neutral-700 dark:text-neutral-300">
+          <div 
+            className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 dark:bg-[#0a0a0a]/90 border border-neutral-200 dark:border-[#222222] shadow-md dark:shadow-[0_4px_20px_rgba(0,0,0,0.6)] backdrop-blur-md text-xs text-neutral-700 dark:text-neutral-300"
+            title={isNight ? `Night Atmosphere • ${moonInfo.name} (${moonInfo.illumination}% Illumination, Day ${moonInfo.ageDays})` : (weather?.description || 'Weather Atmosphere')}
+          >
             <div className="flex items-center gap-1.5">
               {getWeatherIcon()}
               <span className="font-medium text-neutral-800 dark:text-neutral-200">
-                {weather?.description || 'Atmosphere'}
-                {typeof weather?.temperature === 'number' && ` • ${weather.temperature}°C`}
+                {isNight ? (
+                  <>
+                    <span>{weather?.description ? `${weather.description} • ` : 'Night • '}</span>
+                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
+                      {moonInfo.emoji} {moonInfo.name} ({moonInfo.illumination}%)
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {weather?.description || 'Atmosphere'}
+                    {typeof weather?.temperature === 'number' && ` • ${weather.temperature}°C`}
+                  </>
+                )}
               </span>
             </div>
 
@@ -726,7 +1059,7 @@ export const WeatherAtmosphere: React.FC<WeatherAtmosphereProps> = ({
               ? 'bg-amber-100 dark:bg-amber-500/20 border-amber-400 dark:border-amber-500/50 text-amber-800 dark:text-amber-300 ring-1 ring-amber-300 dark:ring-amber-500/40 shadow-[0_0_15px_rgba(217,119,6,0.2)]'
               : 'bg-white/90 dark:bg-[#0c0c0c]/90 border-neutral-200 dark:border-[#222222] text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-300'
           }`}
-          title={isSoundMuted ? 'Unmute Ambient Weather Soundscape' : 'Mute Ambient Weather Soundscape'}
+          title={isSoundMuted ? (isNight ? 'Unmute Night & Weather Soundscape' : 'Unmute Ambient Weather Soundscape') : 'Mute Ambient Soundscape'}
         >
           {isSoundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 animate-pulse" />}
         </button>

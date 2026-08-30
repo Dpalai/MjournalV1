@@ -11,6 +11,7 @@ interface EntryHistoryModalProps {
   entries: JournalEntry[];
   onSelectEntry: (id: string) => void;
   onDeleteEntry: (id: string) => void;
+  onNewEntry?: () => void;
 }
 
 export const EntryHistoryModal: React.FC<EntryHistoryModalProps> = ({
@@ -19,6 +20,7 @@ export const EntryHistoryModal: React.FC<EntryHistoryModalProps> = ({
   entries,
   onSelectEntry,
   onDeleteEntry,
+  onNewEntry,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -79,12 +81,26 @@ export const EntryHistoryModal: React.FC<EntryHistoryModalProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-[#1c1c1c] transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onNewEntry && (
+              <button
+                id="btn-modal-new-entry"
+                onClick={() => {
+                  onNewEntry();
+                  onClose();
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white transition-all shadow-xs border border-amber-500/30 cursor-pointer active:scale-[0.98]"
+              >
+                <span>+ New Reflection</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-200/60 dark:hover:bg-[#1c1c1c] transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Stats Row & Search */}
@@ -191,13 +207,18 @@ export const EntryHistoryModal: React.FC<EntryHistoryModalProps> = ({
                             );
                           })()}
 
-                          {/* Weather Tag */}
+                          {/* Weather & Moon Tag */}
                           {entry.weather && (
                             <span className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] bg-neutral-100 dark:bg-[#141414] text-neutral-700 dark:text-neutral-300 border border-neutral-200 dark:border-[#262626]">
                               {renderWeatherIcon(entry.weather.condition)}
                               <span>{entry.weather.description}</span>
                               {typeof entry.weather.temperature === 'number' && (
                                 <span className="text-neutral-500 dark:text-neutral-400">{entry.weather.temperature}°C</span>
+                              )}
+                              {entry.weather.moonEmoji && (
+                                <span className="ml-0.5 text-indigo-600 dark:text-indigo-400 font-medium" title={entry.weather.moonPhaseName}>
+                                  {entry.weather.moonEmoji}
+                                </span>
                               )}
                             </span>
                           )}

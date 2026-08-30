@@ -36,7 +36,8 @@ import {
   EntryLocation, 
   EntryWeather, 
   UserSettings,
-  ThemePreference
+  ThemePreference,
+  UserStreak
 } from '../types';
 import { Sidebar } from './Sidebar';
 import { SummaryModal } from './SummaryModal';
@@ -44,6 +45,7 @@ import { EntryHistoryModal } from './EntryHistoryModal';
 import { SettingsModal } from './SettingsModal';
 import { WeatherAtmosphere } from './WeatherAtmosphere';
 import { MoodTrendVisualization } from './MoodTrendVisualization';
+import { StreakBadge } from './StreakBadge';
 import { requestGeminiReflection, requestGeminiSummary } from '../services/geminiService';
 import { 
   saveJournalEntry, 
@@ -53,6 +55,7 @@ import {
   saveUserSettings,
   fetchUserSettings
 } from '../services/firestoreService';
+import { recordEntryForStreak, saveUserStreak } from '../services/streakService';
 import { useTheme } from '../context/ThemeContext';
 import { speechService, isSpeechRecognitionSupported } from '../services/speechService';
 import { 
@@ -71,11 +74,14 @@ import { fetchCurrentWeather } from '../services/weatherService';
 interface DashboardProps {
   user: UserProfile;
   entries: JournalEntry[];
+  streak?: UserStreak | null;
+  isStreakIncrementing?: boolean;
+  onUpdateStreak?: (updatedStreak: UserStreak, incremented: boolean, achievedMilestone: number | null) => void;
   saveStatus: SaveStatus;
   setSaveStatus: React.Dispatch<React.SetStateAction<SaveStatus>>;
   isHistoryOpen: boolean;
   setIsHistoryOpen: (open: boolean) => void;
-  onNewEntryTrigger: () => void;
+  newEntryTrigger?: number;
   isSettingsOpen: boolean;
   setIsSettingsOpen: (open: boolean) => void;
   isMoodTrendsOpen?: boolean;
@@ -92,11 +98,14 @@ const PROMPT_STARTERS = [
 export const Dashboard: React.FC<DashboardProps> = ({
   user,
   entries,
+  streak,
+  isStreakIncrementing,
+  onUpdateStreak,
   saveStatus,
   setSaveStatus,
   isHistoryOpen,
   setIsHistoryOpen,
-  onNewEntryTrigger,
+  newEntryTrigger,
   isSettingsOpen,
   setIsSettingsOpen,
   isMoodTrendsOpen,
@@ -180,7 +189,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     };
   }, []);
 
-  // When entries list changes or initializes, select the latest entry or create initial
+  // When entries list changes or initializes, select the latest entry or initialize an in-memory draft
   useEffect(() => {
     if (entries.length > 0) {
       if (!activeEntryId || !entries.some((e) => e.id === activeEntryId)) {
@@ -196,9 +205,22 @@ export const Dashboard: React.FC<DashboardProps> = ({
         }
       }
     } else if (!activeEntryId) {
-      handleCreateNewEntry();
+      // Initialize an in-memory draft reflection without persisting to Firestore
+      initDraftEntry();
     }
   }, [entries]);
+
+  // Respond to global "+ New Entry" trigger from Navbar or external navigation
+  useEffect(() => {
+    if (newEntryTrigger && newEntryTrigger > 0) {
+      initDraftEntry();
+      setTimeout(() => {
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+        }
+      }, 80);
+    }
+  }, [newEntryTrigger]);
 
   // Scroll to bottom on new messages
   useEffect(() => {
@@ -307,46 +329,68 @@ export const Dashboard: React.FC<DashboardProps> = ({
     }
   };
 
-  const handleCreateNewEntry = async () => {
+  const initDraftEntry = async () => {
     if (isRecordingVoice) {
       speechService.stop();
       setIsRecordingVoice(false);
     }
     const newId = `entry_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     
-    // Attempt atmospheric detection
-    const { location, weather } = await detectAtmosphere();
-
-    const newEntry: JournalEntry = {
-      id: newId,
-      userId: user.uid,
-      title: `Reflection ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`,
-      mode: 'reflective',
-      messages: [],
-      location: location || null,
-      weather: weather || null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
+    // Reset composer state
     setActiveEntryId(newId);
-    setEntryTitle(newEntry.title);
+    setEntryTitle(`Reflection ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`);
     setSelectedMode('reflective');
     setMessages([]);
+    setInputPrompt('');
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+    setErrorMessage(null);
+    setIsSummaryModalOpen(false);
+    setIsMobileSidebarOpen(false);
+    setIsHistoryOpen(false);
+    if (setIsMoodTrendsOpen) setIsMoodTrendsOpen(false);
+    if (setIsSettingsOpen) setIsSettingsOpen(false);
+
+    // Attempt atmospheric detection
+    const { location, weather } = await detectAtmosphere();
     setEntryLocation(location || null);
     setEntryWeather(weather || null);
-    setErrorMessage(null);
+    // Crucial: We do NOT call persistEntry here. Draft is only persisted once real content is submitted.
+  };
 
-    // Save initial entry template
-    persistEntry(newEntry);
+  const handleCreateNewEntry = async () => {
+    await initDraftEntry();
   };
 
   const persistEntry = async (entryToSave: JournalEntry) => {
     if (!user.uid) return;
+
+    const hasRealContent = 
+      (entryToSave.messages && entryToSave.messages.length > 0) ||
+      (entryToSave.summary && entryToSave.summary.trim().length > 0);
+
+    const isExistingInHistory = entries.some((e) => e.id === entryToSave.id);
+
+    // Stop empty drafts from being written to Firestore on login, logout, or initial draft creation
+    if (!hasRealContent && !isExistingInHistory) {
+      return;
+    }
+
     try {
       setSaveStatus({ state: 'saving' });
       await saveJournalEntry(user.uid, entryToSave);
       setSaveStatus({ state: 'saved', lastSavedAt: new Date().toISOString() });
+
+      // Automatically update streak only when the user has actually authored reflection content
+      if (onUpdateStreak && hasRealContent) {
+        const { updatedStreak, incremented, achievedMilestone } = recordEntryForStreak(
+          streak || null,
+          entryToSave.createdAt || new Date()
+        );
+        onUpdateStreak(updatedStreak, incremented, achievedMilestone);
+        saveUserStreak(user.uid, updatedStreak);
+      }
     } catch (err: any) {
       console.error('Error saving to Firestore:', err);
       setSaveStatus({ 
@@ -360,36 +404,32 @@ export const Dashboard: React.FC<DashboardProps> = ({
     setEntryTitle(newTitle);
     if (!activeEntryId) return;
 
-    const updatedEntry: JournalEntry = {
-      id: activeEntryId,
-      userId: user.uid,
-      title: newTitle,
-      mode: selectedMode,
-      messages,
-      location: entryLocation,
-      weather: entryWeather,
-      createdAt: entries.find((e) => e.id === activeEntryId)?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    persistEntry(updatedEntry);
+    // Only update Firestore if this entry has already been saved to the user's history
+    const existing = entries.find((e) => e.id === activeEntryId);
+    if (existing) {
+      const updatedEntry: JournalEntry = {
+        ...existing,
+        title: newTitle,
+        updatedAt: new Date().toISOString(),
+      };
+      persistEntry(updatedEntry);
+    }
   };
 
   const handleModeChange = (mode: ReflectionMode) => {
     setSelectedMode(mode);
     if (!activeEntryId) return;
 
-    const updatedEntry: JournalEntry = {
-      id: activeEntryId,
-      userId: user.uid,
-      title: entryTitle,
-      mode,
-      messages,
-      location: entryLocation,
-      weather: entryWeather,
-      createdAt: entries.find((e) => e.id === activeEntryId)?.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    persistEntry(updatedEntry);
+    // Only update Firestore if this entry has already been saved to the user's history
+    const existing = entries.find((e) => e.id === activeEntryId);
+    if (existing) {
+      const updatedEntry: JournalEntry = {
+        ...existing,
+        mode,
+        updatedAt: new Date().toISOString(),
+      };
+      persistEntry(updatedEntry);
+    }
   };
 
   const handleManualAtmosphereRequest = async () => {
@@ -618,6 +658,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
       <Sidebar
         entries={entries}
         selectedEntryId={activeEntryId}
+        streak={streak}
         onSelectEntry={(id) => {
           const found = entries.find((e) => e.id === id);
           if (found) loadEntry(found);
@@ -632,14 +673,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Main Chat & Reflection Workspace */}
       <div className="flex-1 flex flex-col h-full overflow-hidden bg-transparent">
         {/* Workspace Toolbar / Header */}
-        <div className="px-4 sm:px-6 py-3 border-b border-neutral-200 dark:border-[#1a1a1a] bg-white/85 dark:bg-[#080808]/85 backdrop-blur-md flex flex-wrap items-center justify-between gap-3 z-10 transition-colors">
+        <div className="px-4 sm:px-6 py-2.5 border-b border-neutral-200 dark:border-[#1a1a1a] bg-white/90 dark:bg-[#080808]/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-2.5 z-10 transition-colors">
+          {/* Left: Mobile Toggle, Editable Title & Location Chip */}
           <div className="flex items-center gap-2 flex-1 min-w-[200px]">
             <button
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-[#181818] md:hidden cursor-pointer"
+              className="flex items-center justify-center w-8.5 h-8.5 rounded-lg text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-[#181818] md:hidden cursor-pointer transition-colors"
               title="Open Sidebar"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="w-4.5 h-4.5" />
             </button>
 
             {/* Editable Title */}
@@ -649,14 +691,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
               value={entryTitle}
               onChange={(e) => handleTitleChange(e.target.value)}
               placeholder="Reflection Title..."
-              className="text-base sm:text-lg font-editorial font-medium bg-transparent border-b border-transparent hover:border-neutral-300 dark:hover:border-[#2a2a2a] focus:border-amber-500 text-neutral-900 dark:text-neutral-100 focus:outline-none px-1 py-0.5 w-full max-w-sm transition-colors"
+              className="text-base sm:text-lg font-editorial font-medium bg-transparent border-b border-transparent hover:border-neutral-300 dark:hover:border-[#2a2a2a] focus:border-amber-500 text-neutral-900 dark:text-neutral-100 focus:outline-none px-1.5 py-0.5 w-full max-w-sm transition-colors"
             />
 
             {/* Location / Weather Tag in Workspace Header */}
             {formatDisplayPlaceName(entryLocation) && (
-              <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-100 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40 text-xs text-sky-800 dark:text-sky-200 group/loc">
+              <div className="hidden lg:flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-sky-100/80 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800/40 text-xs text-sky-800 dark:text-sky-200 group/loc">
                 <MapPin className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span className="truncate max-w-[160px]" title={formatDisplayPlaceName(entryLocation)}>
+                <span className="truncate max-w-[150px]" title={formatDisplayPlaceName(entryLocation)}>
                   {formatDisplayPlaceName(entryLocation)}
                 </span>
                 {entryWeather?.description && (
@@ -666,7 +708,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 )}
                 <button
                   onClick={handleRemoveLocationTag}
-                  className="text-neutral-400 hover:text-rose-600 dark:text-neutral-500 dark:hover:text-rose-400 ml-1 transition-colors cursor-pointer"
+                  className="text-neutral-400 hover:text-rose-600 dark:text-neutral-500 dark:hover:text-rose-400 ml-0.5 transition-colors cursor-pointer"
                   title="Remove location tag from this entry"
                 >
                   <X className="w-3 h-3" />
@@ -675,14 +717,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
             )}
           </div>
 
-          {/* Mode Selector & Action Buttons */}
+          {/* Right: Mode Selector & Action Buttons Grouped */}
           <div className="flex items-center gap-2">
-            {/* Mode Select Tabs */}
-            <div className="flex items-center bg-neutral-100 dark:bg-[#0d0d0d] p-1 rounded-lg border border-neutral-200 dark:border-[#1f1f1f] text-xs">
+            {/* Mode Select Segmented Control */}
+            <div className="flex items-center bg-neutral-100/90 dark:bg-[#0f0f0f] p-0.5 rounded-lg border border-neutral-200 dark:border-[#222222] text-xs">
               <button
                 id="btn-mode-reflective"
                 onClick={() => handleModeChange('reflective')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded-md transition-all cursor-pointer ${
                   selectedMode === 'reflective'
                     ? 'bg-amber-600 text-white font-medium shadow-xs border border-amber-500/30'
                     : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
@@ -696,7 +738,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <button
                 id="btn-mode-brainstorm"
                 onClick={() => handleModeChange('brainstorm')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded-md transition-all cursor-pointer ${
                   selectedMode === 'brainstorm'
                     ? 'bg-sky-600 text-white font-medium shadow-xs border border-sky-500/30'
                     : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
@@ -710,7 +752,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
               <button
                 id="btn-mode-socratic"
                 onClick={() => handleModeChange('socratic')}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-md transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 h-7.5 px-2.5 sm:px-3 rounded-md transition-all cursor-pointer ${
                   selectedMode === 'socratic'
                     ? 'bg-emerald-600 text-white font-medium shadow-xs border border-emerald-500/30'
                     : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
@@ -722,35 +764,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </button>
             </div>
 
-            {/* Mood Trends Button */}
-            {setIsMoodTrendsOpen && (
-              <button
-                id="btn-open-mood-trends-workspace"
-                onClick={() => setIsMoodTrendsOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-amber-500/10 hover:bg-amber-500/15 dark:bg-[#121212] dark:hover:bg-[#1a1a1a] text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 transition-all cursor-pointer shadow-xs"
-                title="View Mood & Sentiment Trend Charts (Recharts / D3)"
-              >
-                <Activity className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                <span className="hidden sm:inline">Trends</span>
-              </button>
-            )}
-
-            {/* Atmosphere & Settings Button */}
-            <button
-              id="btn-open-settings"
-              onClick={() => setIsSettingsOpen(true)}
-              className="p-2 rounded-lg text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 bg-neutral-100 hover:bg-neutral-200 dark:bg-[#121212] dark:hover:bg-[#1a1a1a] border border-neutral-200 dark:border-[#222222] transition-colors cursor-pointer"
-              title="Atmosphere, Theme & Audio Settings"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Summarize Action */}
+            {/* Summarize AI Action Button */}
             <button
               id="btn-generate-summary"
               onClick={handleGenerateSummary}
               disabled={messages.length === 0 || isSummarizing}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-neutral-100 hover:bg-neutral-200 dark:bg-[#121212] dark:hover:bg-[#1a1a1a] text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-xs"
+              className="flex items-center gap-1.5 h-8.5 px-3 rounded-lg text-xs font-medium bg-neutral-100/90 hover:bg-neutral-200/80 dark:bg-[#121212] dark:hover:bg-[#1a1a1a] text-amber-800 dark:text-amber-300 border border-amber-500/30 hover:border-amber-500/50 transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer shadow-xs active:scale-[0.98]"
               title="Generate a structured summary of insights and action items"
             >
               {isSummarizing ? (
@@ -760,6 +779,29 @@ export const Dashboard: React.FC<DashboardProps> = ({
               )}
               <span className="hidden md:inline">Summarize</span>
             </button>
+
+            {/* Utility Group: Trends & Settings */}
+            <div className="flex items-center gap-1 pl-1 border-l border-neutral-200 dark:border-[#222222]">
+              {setIsMoodTrendsOpen && (
+                <button
+                  id="btn-open-mood-trends-workspace"
+                  onClick={() => setIsMoodTrendsOpen(true)}
+                  className="flex items-center justify-center w-8.5 h-8.5 rounded-lg text-amber-700 dark:text-amber-400 hover:text-amber-900 dark:hover:text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 dark:bg-[#16130e] dark:hover:bg-[#201b13] border border-amber-500/30 transition-all cursor-pointer shadow-xs active:scale-[0.98]"
+                  title="View Mood & Sentiment Trend Charts"
+                >
+                  <Activity className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <button
+                id="btn-open-settings"
+                onClick={() => setIsSettingsOpen(true)}
+                className="flex items-center justify-center w-8.5 h-8.5 rounded-lg text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200 bg-neutral-100/90 hover:bg-neutral-200/80 dark:bg-[#121212] dark:hover:bg-[#1a1a1a] border border-neutral-200 dark:border-[#222222] transition-colors cursor-pointer active:scale-[0.98]"
+                title="Atmosphere, Theme & Audio Settings"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -962,10 +1004,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 placeholder={isRecordingVoice ? "Listening... Speak your reflection freely" : `Write your reflection in ${selectedMode} mode... (Shift+Enter for new line)`}
                 rows={2}
                 disabled={isAiGenerating}
-                className="w-full bg-transparent text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 px-4 py-3 text-sm focus:outline-none resize-none max-h-48"
+                className="w-full bg-transparent text-neutral-900 dark:text-neutral-100 placeholder-neutral-400 dark:placeholder-neutral-500 px-4 pt-3.5 pb-2 text-sm focus:outline-none resize-none max-h-48 leading-relaxed"
               />
 
-              <div className="px-3 py-2 bg-neutral-50/90 dark:bg-[#080808]/90 border-t border-neutral-200 dark:border-[#1a1a1a] flex items-center justify-between">
+              <div className="px-3 py-2 bg-neutral-50/90 dark:bg-[#080808]/90 border-t border-neutral-200 dark:border-[#1a1a1a] flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {/* Voice-to-Text Microphone Button */}
                   <button
@@ -975,7 +1017,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                     disabled={isAiGenerating}
                     title={isRecordingVoice ? "Listening... Click to stop recording" : "Voice dictation (Web Speech API)"}
                     className={`
-                      flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer
+                      flex items-center gap-1.5 h-8.5 px-3 rounded-lg text-xs font-medium transition-all cursor-pointer active:scale-[0.98]
                       ${isRecordingVoice
                         ? 'bg-rose-100 dark:bg-rose-500/20 text-rose-800 dark:text-rose-300 border border-rose-300 dark:border-rose-500/50 shadow-xs'
                         : 'bg-white hover:bg-neutral-100 dark:bg-[#141414] dark:hover:bg-[#1f1f1f] text-neutral-700 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white border border-neutral-200 dark:border-[#262626]'}
@@ -1008,7 +1050,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   id="btn-send-reflection"
                   onClick={() => handleSendMessage()}
                   disabled={!inputPrompt.trim() || isAiGenerating}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-medium text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed shadow-[0_0_15px_rgba(217,119,6,0.25)] border border-amber-500/30 cursor-pointer"
+                  className="flex items-center gap-1.5 h-8.5 px-4 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-medium text-xs transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-[0_0_15px_rgba(217,119,6,0.25)] border border-amber-500/30 cursor-pointer active:scale-[0.98] shrink-0"
                 >
                   {isAiGenerating ? (
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -1020,9 +1062,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-between text-[11px] text-neutral-500 px-1">
+            <div className="mt-2.5 flex items-center justify-between text-[11px] text-neutral-500 px-1">
               <span>All reflections strictly isolated under your Firestore profile</span>
-              <span>Model Fallback: gemini-3.6-flash &rarr; gemini-3.1-flash-lite</span>
+              <span className="hidden sm:inline">Model Fallback: gemini-3.6-flash &rarr; gemini-3.1-flash-lite</span>
             </div>
           </div>
         </div>
@@ -1047,6 +1089,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           if (found) loadEntry(found);
         }}
         onDeleteEntry={handleDeleteEntry}
+        onNewEntry={handleCreateNewEntry}
       />
 
       {/* Atmosphere, Theme & Settings Modal */}

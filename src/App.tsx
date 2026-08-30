@@ -1,10 +1,17 @@
 import React, { useState, useEffect } from 'react';
 import { auth, onAuthStateChanged, signInWithGoogle, signInAsGuest, logOut } from './firebase';
-import { UserProfile, JournalEntry, SaveStatus } from './types';
+import { UserProfile, JournalEntry, SaveStatus, UserStreak } from './types';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Dashboard } from './components/Dashboard';
+import { StreakMilestoneModal } from './components/StreakMilestoneModal';
 import { subscribeUserEntries } from './services/firestoreService';
+import { 
+  evaluateStreakOnAppOpen, 
+  fetchUserStreak, 
+  saveUserStreak, 
+  subscribeUserStreak 
+} from './services/streakService';
 import { AmbientSound } from './services/ambientAudioService';
 import { speechService } from './services/speechService';
 import { Loader2 } from 'lucide-react';
@@ -20,6 +27,11 @@ export default function App() {
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isMoodTrendsOpen, setIsMoodTrendsOpen] = useState<boolean>(false);
+
+  // User Streak state & milestone celebration
+  const [streak, setStreak] = useState<UserStreak | null>(null);
+  const [isStreakIncrementing, setIsStreakIncrementing] = useState<boolean>(false);
+  const [activeMilestoneCelebration, setActiveMilestoneCelebration] = useState<number | null>(null);
 
   // Track Firebase Auth state & restore local guest session if present
   useEffect(() => {
@@ -46,6 +58,7 @@ export default function App() {
           speechService.stop();
           setUser(null);
           setEntries([]);
+          setStreak(null);
         }
       }
       setIsAuthLoading(false);
@@ -80,23 +93,73 @@ export default function App() {
     return () => unsubscribeFirestore();
   }, [user?.uid]);
 
+  // Subscribe to and initialize user streak
+  useEffect(() => {
+    if (!user?.uid) {
+      setStreak(null);
+      return;
+    }
+
+    const unsubscribeStreak = subscribeUserStreak(user.uid, (remoteStreak) => {
+      setStreak(remoteStreak);
+    });
+
+    return () => unsubscribeStreak();
+  }, [user?.uid]);
+
+  // Evaluate streak status on app open / entries sync
+  // Accurately recalibrates streak count from full historical entries in local timezone
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    const { updatedStreak, hasChanged } = evaluateStreakOnAppOpen(streak, entries);
+    if (hasChanged) {
+      setStreak(updatedStreak);
+      saveUserStreak(user.uid, updatedStreak);
+    }
+  }, [user?.uid, entries]);
+
+  const handleStreakUpdate = (
+    updatedStreak: UserStreak,
+    incremented: boolean,
+    achievedMilestone: number | null
+  ) => {
+    setStreak(updatedStreak);
+    if (incremented) {
+      setIsStreakIncrementing(true);
+      setTimeout(() => setIsStreakIncrementing(false), 800);
+    }
+    if (achievedMilestone) {
+      setActiveMilestoneCelebration(achievedMilestone);
+    }
+  };
+
   const handleSignIn = async () => {
     setAuthError(null);
     setIsAuthLoading(true);
     try {
       const signedInUser = await signInWithGoogle();
-      setUser({
-        uid: signedInUser.uid,
-        email: signedInUser.email,
-        displayName: signedInUser.displayName,
-        photoURL: signedInUser.photoURL,
-      });
+      if (signedInUser) {
+        setUser({
+          uid: signedInUser.uid,
+          email: signedInUser.email,
+          displayName: signedInUser.displayName,
+          photoURL: signedInUser.photoURL,
+        });
+      }
     } catch (err: any) {
+      if (
+        err?.code === 'auth/popup-closed-by-user' ||
+        err?.code === 'auth/cancelled-popup-request' ||
+        err?.message?.includes('popup-closed-by-user')
+      ) {
+        // User closed or dismissed the popup intentionally — not a fatal error
+        return;
+      }
       console.error('Google Sign-In caught error:', err);
       const isInternalOrPopup = 
         err?.code === 'auth/internal-error' || 
         err?.code === 'auth/popup-blocked' ||
-        err?.code === 'auth/cancelled-popup-request' ||
         err?.message?.includes('internal-error');
 
       if (isInternalOrPopup) {
@@ -130,6 +193,17 @@ export default function App() {
     }
   };
 
+  const [newEntryTrigger, setNewEntryTrigger] = useState<number>(0);
+
+  const handleNewEntry = () => {
+    // Dismiss all full-screen overlays so the user is immediately on the active composer
+    setIsHistoryOpen(false);
+    setIsMoodTrendsOpen(false);
+    setIsSettingsOpen(false);
+    setActiveMilestoneCelebration(null);
+    setNewEntryTrigger((prev) => prev + 1);
+  };
+
   const handleSignOut = async () => {
     try {
       // 1. Explicitly stop and unload ambient audio immediately (pause, reset time, unload)
@@ -140,20 +214,18 @@ export default function App() {
       setIsHistoryOpen(false);
       setIsSettingsOpen(false);
       setIsMoodTrendsOpen(false);
+      setActiveMilestoneCelebration(null);
       // 4. Perform Firebase sign out and remove guest session key
       await logOut();
       // 5. Cleanly reset user session state to prevent any state leakage between user logins
       setUser(null);
       setEntries([]);
+      setStreak(null);
       setSaveStatus({ state: 'idle' });
       setAuthError(null);
     } catch (err: any) {
       console.error('Sign-Out failed:', err);
     }
-  };
-
-  const handleNewEntry = () => {
-    // Passed to Dashboard
   };
 
   if (isAuthLoading) {
@@ -170,6 +242,8 @@ export default function App() {
       <Navbar
         user={user}
         saveStatus={saveStatus}
+        streak={streak}
+        isStreakIncrementing={isStreakIncrementing}
         onSignIn={handleSignIn}
         onGuestSignIn={handleGuestSignIn}
         onSignOut={handleSignOut}
@@ -191,18 +265,29 @@ export default function App() {
           <Dashboard
             user={user}
             entries={entries}
+            streak={streak}
+            isStreakIncrementing={isStreakIncrementing}
+            onUpdateStreak={handleStreakUpdate}
             saveStatus={saveStatus}
             setSaveStatus={setSaveStatus}
             isHistoryOpen={isHistoryOpen}
             setIsHistoryOpen={setIsHistoryOpen}
             isMoodTrendsOpen={isMoodTrendsOpen}
             setIsMoodTrendsOpen={setIsMoodTrendsOpen}
-            onNewEntryTrigger={handleNewEntry}
+            newEntryTrigger={newEntryTrigger}
             isSettingsOpen={isSettingsOpen}
             setIsSettingsOpen={setIsSettingsOpen}
           />
         )}
       </main>
+
+      {/* Milestone Celebration Confetti & Glow Modal */}
+      <StreakMilestoneModal
+        isOpen={Boolean(activeMilestoneCelebration)}
+        milestone={activeMilestoneCelebration}
+        onClose={() => setActiveMilestoneCelebration(null)}
+      />
     </div>
   );
 }
+

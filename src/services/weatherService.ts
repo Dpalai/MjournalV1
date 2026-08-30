@@ -1,4 +1,5 @@
 import { EntryWeather, WeatherCondition } from '../types';
+import { calculateMoonPhase } from './moonPhaseService';
 
 /**
  * Maps WMO weather code to our simplified WeatherCondition type and human label
@@ -105,6 +106,7 @@ export async function fetchCurrentWeather(lat: number, lng: number): Promise<Ent
     const isDay = current.is_day === 1;
     const temperature = Math.round(current.temperature_2m);
     const { condition, description } = mapWeatherCodeToCondition(weatherCode, isDay);
+    const moon = calculateMoonPhase(new Date());
 
     return {
       condition,
@@ -112,6 +114,9 @@ export async function fetchCurrentWeather(lat: number, lng: number): Promise<Ent
       weatherCode,
       description,
       isDay,
+      moonPhaseName: moon.name,
+      moonEmoji: moon.emoji,
+      moonIllumination: moon.illumination,
     };
   } catch (error) {
     console.warn('Unable to fetch weather from Open-Meteo:', error);

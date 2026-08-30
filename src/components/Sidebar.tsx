@@ -12,13 +12,15 @@ import {
   Filter,
   Activity
 } from 'lucide-react';
-import { JournalEntry, ReflectionMode } from '../types';
+import { JournalEntry, ReflectionMode, UserStreak } from '../types';
 import { formatDisplayPlaceName } from '../services/locationService';
 import { calculateReadTime } from '../utils';
+import { Flame, Trophy } from 'lucide-react';
 
 interface SidebarProps {
   entries: JournalEntry[];
   selectedEntryId: string | null;
+  streak?: UserStreak | null;
   onSelectEntry: (id: string) => void;
   onNewEntry: () => void;
   onDeleteEntry: (id: string) => void;
@@ -30,6 +32,7 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({
   entries,
   selectedEntryId,
+  streak,
   onSelectEntry,
   onNewEntry,
   onDeleteEntry,
@@ -104,6 +107,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Plus className="w-4 h-4" />
             <span>New Reflection Entry</span>
           </button>
+
+          {/* Streak Mini Indicator in Sidebar */}
+          {streak && (
+            <div className="px-2.5 py-1.5 rounded-lg bg-neutral-50 dark:bg-[#111111] border border-neutral-200/80 dark:border-[#1e1e1e] flex items-center justify-between text-xs">
+              <div className="flex items-center gap-1.5 text-amber-700 dark:text-amber-300 font-medium">
+                <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                <span>{streak.currentStreak} {streak.currentStreak === 1 ? 'Day' : 'Days'} Streak</span>
+              </div>
+              <div className="flex items-center gap-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                <Trophy className="w-3 h-3 text-amber-500/80" />
+                <span>Best: {streak.longestStreak}d</span>
+              </div>
+            </div>
+          )}
 
           {/* Search Box */}
           <div className="relative">
