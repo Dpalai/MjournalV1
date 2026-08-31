@@ -19,6 +19,41 @@ Beyond the baseline "Personal Gemini Journal" spec, Mjournal adds several origin
 Each of these was implemented following the same Production Directives (threat modeling, Secret Manager, Firestore isolation) as the base application — see the architecture and security sections below for how.
 
 ---
+## Screenshots
+
+### logon / Landing Page
+<img width="1917" height="907" alt="login page with guest mode" src="https://github.com/user-attachments/assets/aa115711-eb66-4ec8-a13a-6e053b2fb43e" />
+
+
+
+### Journal Dashboard
+<img width="1917" height="921" alt="screen with 100%(HOME SCREEN)1" src="https://github.com/user-attachments/assets/3642bbd9-c0bc-42e7-82ef-b0ee307080ef" />
+
+### Night-moon phase UI
+<img width="1917" height="932" alt="night theame with moon phase1" src="https://github.com/user-attachments/assets/e01f20cc-acf5-4fa7-8f7f-5bce8dbbe1c4" />
+
+### Weather-Reactive UI
+### Rainny
+<img width="1917" height="922" alt="rainy theme 1" src="https://github.com/user-attachments/assets/b9e91f1f-0b60-4c86-a454-1b79a538ddef" />
+
+### Sunny
+<img width="1917" height="922" alt="sunny theme1" src="https://github.com/user-attachments/assets/af86afcb-4bf4-405a-b109-7ae70445acae" />
+
+### Cloudy
+<img width="1917" height="920" alt="cloudy theme 1" src="https://github.com/user-attachments/assets/8352c9b7-c72f-46d4-8b6e-68eefde91733" />
+
+### AI Reflection Mode
+<img width="402" height="111" alt="3type of reply" src="https://github.com/user-attachments/assets/34ea9559-db44-4741-b52c-ab342e92e573" />
+
+
+### Mood & Sentiment Insights
+<img width="1142" height="790" alt="mood trand 1" src="https://github.com/user-attachments/assets/ba14a61f-4321-4d3b-8b55-1484d6d2caec" />
+
+
+
+### Journal Streaks
+<img width="1917" height="897" alt="strik card added1" src="https://github.com/user-attachments/assets/510694f4-795b-42f4-baee-8580dcb63f25" />
+
 
 ## Architecture & Security Overview
 
